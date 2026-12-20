@@ -1,3 +1,53 @@
+"""Apache Airflow DAG for CogniStream daily developer activity ingestion and analytics.
+
+Designed to run inside Apache Airflow (e.g., via Docker Compose) and also expose
+pure-Python task callables so every step can be unit-tested locally without a
+running Airflow scheduler.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from data_ingestion.base import BaseConnector, DeveloperRoster
+from data_ingestion.config import IngestionConfig
+from data_ingestion.github_connector import GitHubConnector
+from data_ingestion.jira_connector import JiraConnector
+from data_ingestion.models import UnifiedActivityEvent
+from data_ingestion.slack_connector import SlackConnector
+from data_ingestion.vscode_connector import VSCodeActivityConnector
+from mock_data.generator import generate_mock_datasets
+
+logger = logging.getLogger("cognistream.airflow")
+
+# ---------------------------------------------------------------------------
+# Pure-Python Task Callables (invoked by Airflow PythonOperators and tests)
+# ---------------------------------------------------------------------------
+
+
+def prepare_ingestion_inputs(**context: Any) -> dict[str, Any]:
+    """Ensure mock dataset exists when running in mock mode and return run metadata."""
+    cfg = IngestionConfig()
+    cfg.output_dir.mkdir(parents=True, exist_ok=True)
+    logical_date = str(context.get("ds") or datetime.now(timezone.utc).date().isoformat())
+
+    if cfg.data_mode == "mock":
+        counts = generate_mock_datasets(cfg.mock_data_dir, days=7)
+        logger.info("Prepared mock datasets for %s: %s", logical_date, counts)
+    else:
+        counts = {}
+        logger.info("Running in live ingestion mode for %s", logical_date)
+
+    return {
+        "logical_date": logical_date,
+        "data_mode": cfg.data_mode,
+        "output_dir": str(cfg.output_dir),
+        "generated_counts": counts,
+    }
 
 def _extract_single_source(connector_cls: type[BaseConnector], **context: Any) -> dict[str, Any]:
     """Execute one connector, persist per-source normalized JSONL, and return stats."""
